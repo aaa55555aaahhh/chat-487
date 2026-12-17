@@ -85,7 +85,7 @@
   <section class="modal" id="outlineModal" aria-hidden="true"><div class="modal-head"><div><span class="panel-kicker">OUTLINE</span><h2 id="outlineModalTitle">添加章节</h2></div><button class="icon-button touch-target" data-close-modal>×</button></div><label class="field-label" for="outlineTitleInput">章节名称</label><input class="outline-title-input" id="outlineTitleInput" placeholder="输入章节名称"><div class="modal-footer"><span></span><button class="primary-button" id="saveOutline">保存章节</button></div></section>
   <section class="modal" id="importModal" aria-hidden="true">
     <div class="modal-head"><div><span class="panel-kicker">ADD TO YOUR PROJECT</span><h2>导入文本</h2></div><button class="icon-button touch-target" data-close-modal>×</button></div>
-    <p class="modal-copy">粘贴设定或剧情文本，系统会自动提取并归类到对应位置。</p>
+    <p class="modal-copy">粘贴设定或剧情文本，系统会调用当前模型理解语义并归类。整理会产生模型 API 用量。</p>
     <div class="drop-zone" id="dropZone"><span class="drop-icon">↥</span><strong>拖入文件，或 <button id="chooseFile">浏览文件</button></strong><small>支持 TXT、Markdown</small><input id="fileInput" type="file" accept=".txt,.md,.markdown" hidden></div>
     <textarea id="importText" class="import-text" placeholder="也可以直接粘贴文本…"></textarea>
     <div class="import-progress" id="importProgress" hidden><div class="import-progress-head"><strong id="importProgressTitle">正在整理</strong><span id="importProgressPercent">0%</span></div><div class="progress-track"><i id="importProgressBar"></i></div><div class="progress-steps" id="importProgressSteps"><span>分块</span><span>→</span><span>归位</span><span>→</span><span>合并</span><span>→</span><span>完成</span></div><p id="importResult"></p></div>

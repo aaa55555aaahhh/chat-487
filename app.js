@@ -206,7 +206,7 @@ function activeConversation() { return state.conversations.find((conversation) =
 function parentNode(node) { return node.parentId ? state.settings.find((setting) => setting.id === node.parentId) : null; }
 function childrenOf(parentId) { return state.settings.filter((setting) => setting.parentId === parentId); }
 function roots() { return state.settings.filter((setting) => !setting.parentId); }
-function statusLabel(status) { return ({ confirmed: '正典', suggested: '建议', draft: '草稿', roleplay_line: '角色台词', inferred: '推断', conflict: '可能矛盾', rejected: '已拒绝' })[status] || status; }
+function statusLabel(status) { return ({ confirmed: '正典', suggested: '建议', draft: '草稿', roleplay_line: '角色台词', inferred: '推断', conflict: '可能矛盾', ambiguous: '待消歧', rejected: '已拒绝' })[status] || status; }
 function activeOutline() { return state.outline?.find((node) => node.id === state.activeOutlineId) || state.outline?.[0]; }
 
 function render() {
@@ -730,128 +730,323 @@ function guessRootType(text) {
   return '世界观';
 }
 
+function splitImportForSemanticExtraction(text, maxChars = 7000) {
+  const paragraphs = [...text.matchAll(/[^\n]+/g)].map((match) => ({ text: match[0], start: match.index, end: match.index + match[0].length }));
+  const pieces = [];
+  for (const paragraph of paragraphs) {
+    if (paragraph.text.length <= maxChars) {
+      pieces.push(paragraph);
+      continue;
+    }
+    const sentences = [...paragraph.text.matchAll(/[^。！？.!?]+[。！？.!?]?/g)];
+    for (const sentence of sentences) {
+      if (sentence[0].length <= maxChars) {
+        pieces.push({ text: sentence[0], start: paragraph.start + sentence.index, end: paragraph.start + sentence.index + sentence[0].length });
+        continue;
+      }
+      for (let offset = 0; offset < sentence[0].length; offset += maxChars) {
+        const part = sentence[0].slice(offset, offset + maxChars);
+        pieces.push({ text: part, start: paragraph.start + sentence.index + offset, end: paragraph.start + sentence.index + offset + part.length });
+      }
+    }
+  }
+
+  const chunks = [];
+  let current = null;
+  for (const piece of pieces) {
+    if (!current || current.text.length + piece.text.length > maxChars) {
+      if (current) chunks.push(current);
+      current = { ...piece };
+    } else {
+      current.end = piece.end;
+      current.text = text.slice(current.start, current.end);
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
+function parseModelJson(content) {
+  const cleaned = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  try { return JSON.parse(cleaned); }
+  catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace < 0 || lastBrace <= firstBrace) throw new Error('模型返回的整理结果不是有效 JSON，请重试或更换模型。');
+    try { return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)); }
+    catch { throw new Error('模型返回的整理结果无法解析，请重试或更换模型。'); }
+  }
+}
+
+async function requestImportExtraction(chunk, chunkIndex, chunkCount, knownEntities, modelConfig) {
+  const settings = modelConfig || {};
+  if (settings.provider !== 'openai' || !settings.apiKey || !settings.model) {
+    const error = '语义整理需要先在设置中配置并选择一个模型。';
+    state.lastRequest = { status: 'unconfigured', model: settings.model || '', url: settings.baseUrl || '', elapsedMs: 0, inputTokens: 0, outputTokens: 0, error };
+    throw new Error(error);
+  }
+  const baseUrl = (settings.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
+  const url = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`;
+  const existingOutline = state.outline.map((node) => ({ id: node.id, title: node.title, summary: node.summary || '' }));
+  const existingSettings = state.settings.filter((node) => node.status === 'confirmed').map((node) => ({ id: node.id, parentId: node.parentId || null, rootType: node.rootType, title: node.title, content: node.content.slice(0, 240) }));
+  const instructions = `你是创作文本的语义整理器。理解文本中的主题、叙事功能和实体关系，不按关键词机械分类。请把剧情事件、人物经历、人物属性、世界观规则分别抽取。一个段落混有设定和剧情时，拆成多个有原文依据的候选。分散在本批文本不同位置、但属于同一设定实体/主题的内容应使用一致的 entityName，以便归组。每条候选的 evidenceQuote 必须是原文中连续、逐字一致的短片段，禁止改写、拼接或补写。没有直接原文依据的推断请省略。`;
+  const schema = `只返回一个 JSON 对象，格式为 {"candidates":[{"kind":"setting|event|experience","rootType":"人物|世界观|地点|物品|事件|其他","entityName":"实体或主题名称","title":"简短属性/事件名","content":"忠实概括，可用 evidenceQuote 原文","evidenceQuote":"原文连续片段","characterNames":["人物名"],"outlineId":"已有大纲 ID 或空字符串","outlineTitle":"已有章节/场景名称、新章节名称或空字符串","confidence":0.0,"impact":"low|medium|high","conflictsWithSettingId":"正典节点 ID 或空字符串","sameProperty":false,"mutuallyExclusive":false,"ambiguousEntityIds":[]}]}. kind=experience 表示挂到人物的经历，kind=event 表示剧情事件。只在确认与指定正典节点属于同一实体、同一属性且含义互斥时填写 conflictsWithSettingId，并将 sameProperty 和 mutuallyExclusive 设为 true。大纲只可引用提供的现有 ID，或返回文本中明确出现的新章节/场景名称。置信度取 0 到 1。`;
+  const context = JSON.stringify({ existingOutline, existingSettings, knownEntities });
+  const input = JSON.stringify({ chunk: `${chunkIndex + 1}/${chunkCount}`, knownContext: context, text: chunk.text });
+  const messages = [{ role: 'system', content: `${instructions}\n\n${schema}` }, { role: 'user', content: input }];
+  const startedAt = Date.now();
+  const approximateInputTokens = Math.ceil(messages.reduce((total, message) => total + message.content.length, 0) / 3);
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${settings.apiKey}` }, body: JSON.stringify({ model: settings.model, messages }) });
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error?.message || `模型请求失败（${response.status}）`);
+  const content = data.choices?.[0]?.message?.content;
+  if (!content) throw new Error('模型没有返回结构化整理结果。');
+  const result = parseModelJson(content);
+  if (!Array.isArray(result.candidates)) throw new Error('模型整理结果缺少候选列表，请重试或更换模型。');
+  return {
+    candidates: result.candidates,
+    model: settings.model,
+    url,
+    elapsedMs: Date.now() - startedAt,
+    inputTokens: data.usage?.prompt_tokens ?? approximateInputTokens,
+    outputTokens: data.usage?.completion_tokens ?? Math.ceil(content.length / 3)
+  };
+}
+
 async function importAndSort(rawText, sourceName = '粘贴导入', onProgress = () => {}) {
   if (!state.projectId) return toast('请先新建项目', 'error');
   const text = rawText.replace(/\r/g, '').trim();
   if (!text) return toast('先粘贴或选择一段文本', 'error');
-  snapshot();
-  await onProgress('分块', 20);
-  const chunks = text.split(/\n{2,}/).flatMap((paragraph) => paragraph.split(/(?<=[。！？])\s*/u)).map((chunk) => chunk.trim()).filter((chunk) => chunk.length > 5);
-  if (!chunks.length) throw new Error('没有找到可整理的有效文本');
-  await onProgress('归位', 48);
-  const imported = [];
-  const plotItems = [];
-  const pendingItems = [];
-  const source = { id: id('source'), projectId: state.projectId, type: 'import', name: sourceName, text, createdAt: Date.now() };
-  const settingSignals = /世界|规则|只能|必须|不能|每逢|每隔|性格|习惯|外貌|关系|称为|位于|属于|制度|能力|特征/;
-  const plotSignals = /第.{0,3}[章节]|之后|随后|接着|发现|遇到|离开|来到|失去|受伤|发生|说道|问道|回到|进入|救下|收到|当晚|次日|终于|突然|走进|转身/;
-  const metaSignals = /^(?:作者(?:备注|说明)?[：:]|备注[：:]|注[：:]|标题[：:]|目录(?:\s|$)|大纲(?:\s|$)|TODO\b|待补充(?:\s|$))/i;
-  const sourceUnits = [];
-  let searchFrom = 0;
-  chunks.forEach((chunk) => {
-    const start = text.indexOf(chunk, searchFrom);
-    if (start < 0) return;
-    sourceUnits.push({ text: chunk, start, end: start + chunk.length });
-    searchFrom = start + chunk.length;
-  });
-  const classify = (chunk) => {
-    if (metaSignals.test(chunk)) return 'meta';
-    const hasSetting = settingSignals.test(chunk);
-    const hasPlot = plotSignals.test(chunk);
-    if (hasSetting && hasPlot) return 'mixed';
-    if (hasPlot) return 'plot';
-    if (hasSetting) return 'setting';
-    return /[“”「」\"].+[。！？]?$/.test(chunk) ? 'plot' : 'setting';
-  };
-  const findOrCreateOutline = (chunk) => {
-    const chapter = chunk.match(/第\s*([一二三四五六七八九十百\d]+)\s*[章节]/);
-    if (!chapter && !state.outline.length) {
-      const title = `导入片段 · ${source.id.slice(-8)}`;
-      const node = { id: id('outline'), type: 'chapter', title, summary: chunk.slice(0, 180), projectId: state.projectId, createdAt: Date.now() };
-      state.outline.push(node);
-      if (!state.activeOutlineId) state.activeOutlineId = node.id;
-      return node;
-    }
-    const title = chapter ? `第${chapter[1]}章` : (chunk.length > 32 ? `${chunk.slice(0, 31)}…` : chunk);
-    const existing = state.outline.find((node) => node.title === title || (chapter && node.title.includes(title)));
-    if (existing) return existing;
-    const node = { id: id('outline'), type: 'chapter', title, summary: chunk.slice(0, 180), createdAt: Date.now() };
-    state.outline.push(node);
-    if (!state.activeOutlineId) state.activeOutlineId = node.id;
-    return node;
-  };
-  const addPlot = (chunk, start, end) => {
-    const outline = findOrCreateOutline(chunk);
-    const sourceRef = { id: id('source-ref'), sourceId: source.id, textSnippet: chunk.slice(0, 240), batchId: source.id };
-    const event = { id: id('event'), projectId: state.projectId, type: 'character_experience', title: chunk.length > 36 ? `${chunk.slice(0, 35)}…` : chunk, content: chunk, status: 'confirmed', source_authority: 'user_import', evidence_span: { sourceId: source.id, start, end }, sourceRefs: [sourceRef], outlineIds: outline ? [outline.id] : [], entityRefs: [], createdAt: Date.now() };
-    const personMatch = chunk.match(/(?:人物|角色|主角)?\s*([ABC])(?=\s|[，,：:、]|$)/);
-    const character = personMatch && state.settings.find((setting) => setting.rootType === '人物' && setting.title === personMatch[1]);
-    if (character) { event.entityRefs.push(character.id); event.characterIds = [character.id]; }
-    state.events.push(event);
-    if (outline) outline.eventIds = [...new Set([...(outline.eventIds || []), event.id])];
-    else state.unplacedPlot.push(event);
-    plotItems.push(event);
-  };
-  const addSetting = (chunk, start, end) => {
-    const type = guessRootType(chunk);
-    const nameMatch = type === '人物' && chunk.match(/(?:人物|角色|主角)?\s*([ABC])(?:\s*[，,：:、]|$)/);
-    const title = type === '人物' && nameMatch ? nameMatch[1] : chunk.length > 24 ? `${chunk.slice(0, 23)}…` : chunk;
-    const existing = state.settings.find((setting) => setting.rootType === type && setting.status === 'confirmed' && setting.content !== chunk && (setting.title === title || (type === '人物' && setting.title === title)));
-    const parent = type === '人物' && nameMatch ? state.settings.find((setting) => setting.rootType === '人物' && setting.title === nameMatch[1]) : null;
-    const sourceRef = { id: id('source-ref'), sourceId: source.id, textSnippet: chunk.slice(0, 240), batchId: source.id };
-    const node = { id: id('setting'), projectId: state.projectId, parentId: parent?.id || null, rootType: type, title, content: chunk, status: existing ? 'conflict' : 'confirmed', source_authority: 'user_import', evidence_span: { sourceId: source.id, start, end }, disposition: existing ? 'conflict' : 'auto_confirmed', impact: /新人物|新规则|关系|死亡|失去|背叛/.test(chunk) ? 'high' : 'low', confidence: 0.98, source: sourceName, sourceRefs: [sourceRef], scope: ['shared'], outlineIds: activeOutline() ? [activeOutline().id] : [], createdAt: Date.now() };
-    if (state.settings.some((setting) => setting.content === chunk && setting.rootType === type && setting.status === 'confirmed')) return;
-    state.settings.push(node);
-    imported.push(node);
-    if (['conflict', 'ambiguous'].includes(node.status) || (['suggested', 'draft', 'roleplay_line'].includes(node.status) && node.impact === 'high')) pendingItems.push(node);
-    logChange('create', node.id, null, node);
-  };
-  sourceUnits.forEach(({ text: chunk, start, end }) => {
-    const classification = classify(chunk);
-    if (classification === 'meta') return;
-    if (classification === 'plot') { addPlot(chunk, start, end); return; }
-    if (classification === 'setting') { addSetting(chunk, start, end); return; }
-    [...chunk.matchAll(/[^，,；;]+[，,；;]?/g)].forEach((match) => {
-      const clause = match[0].trim();
-      if (!clause) return;
-      const offset = match.index + match[0].indexOf(clause);
-      const clauseType = classify(clause);
-      if (clauseType === 'plot') addPlot(clause, start + offset, start + offset + clause.length);
-      else addSetting(clause, start + offset, start + offset + clause.length);
-    });
-  });
-  await onProgress('合并与冲突检查', 82);
-  state.sources.push(source);
-  state.lastExtraction = { status: 'success', candidateIds: imported.map((node) => node.id), error: null, completedAt: Date.now() };
-  activeConversation().messages.push({ id: id('message'), projectId: state.projectId, role: 'assistant', content: `文本已完成整理：设定 ${imported.length} 条、剧情 ${plotItems.length} 条、需确认 ${pendingItems.length} 条。`, createdAt: Date.now(), extractedCandidateIds: imported.map((node) => node.id) });
-  persist();
-  render();
-  await onProgress('完成', 100);
-  return { importedCount: imported.length, plotCount: plotItems.length, pendingCount: pendingItems.length, outlineTitle: activeOutline()?.title || (plotItems.length ? '未归位剧情' : '当前项目') };
-}
+  const before = structuredClone(state);
+  const previousSnapshot = lastSnapshot;
+  const modelConfig = selectedModel();
+  try {
+    await onProgress('语义分块', 12);
+    const chunks = splitImportForSemanticExtraction(text);
+    if (!chunks.length) throw new Error('没有可整理的文本，请检查粘贴内容或文件格式后重试。');
 
+    let inputTokens = 0;
+    let outputTokens = 0;
+    let elapsedMs = 0;
+    let requestUrl = modelConfig?.baseUrl || '';
+    const extracted = [];
+    const knownEntities = roots().map((node) => ({ id: node.id, rootType: node.rootType, name: node.title }));
+    for (const [index, chunk] of chunks.entries()) {
+      await onProgress(`语义理解 ${index + 1}/${chunks.length}`, 18 + Math.round((index / chunks.length) * 46));
+      let result;
+      try {
+        result = await requestImportExtraction(chunk, index, chunks.length, knownEntities, modelConfig);
+      } catch (error) {
+        if (state.lastRequest?.status !== 'unconfigured') {
+          state.lastRequest = { status: 'failed', model: modelConfig?.model || '', url: requestUrl, elapsedMs, inputTokens, outputTokens, error: error.message };
+        }
+        throw error;
+      }
+      extracted.push(...result.candidates.map((candidate) => ({ candidate, chunk })));
+      inputTokens += result.inputTokens;
+      outputTokens += result.outputTokens;
+      elapsedMs += result.elapsedMs;
+      requestUrl = result.url;
+      state.lastRequest = { status: 'success', model: result.model, url: requestUrl, elapsedMs, inputTokens, outputTokens, error: null };
+      for (const candidate of result.candidates) {
+        const name = typeof candidate.entityName === 'string' ? candidate.entityName.trim() : '';
+        const rootType = typeof candidate.rootType === 'string' ? candidate.rootType.trim() : '';
+        if (name && rootType && !knownEntities.some((entity) => entity.name.toLowerCase() === name.toLowerCase() && entity.rootType === rootType)) knownEntities.push({ rootType, name });
+      }
+    }
+
+    await onProgress('核对原文证据与关系', 70);
+    const source = { id: id('source'), projectId: state.projectId, type: 'import', name: sourceName, text, createdAt: Date.now() };
+    const imported = [];
+    const plotItems = [];
+    const pendingItems = [];
+    const groupedKeys = new Set();
+    const entityRoots = new Map();
+    const acceptedKeys = new Set();
+    const rootTypes = new Set(['人物', '世界观', '地点', '物品', '事件', '其他']);
+    const normalizeName = (value) => String(value || '').trim().toLocaleLowerCase();
+    const findEntityRoot = (rootType, name) => state.settings.find((node) => !node.parentId && node.rootType === rootType && normalizeName(node.title) === normalizeName(name));
+    const addEntityRoot = (rootType, name) => {
+      const key = `${rootType}:${normalizeName(name)}`;
+      if (entityRoots.has(key)) return entityRoots.get(key);
+      let root = findEntityRoot(rootType, name);
+      if (!root) {
+        root = { id: id('setting'), projectId: state.projectId, parentId: null, rootType, title: name, content: '', status: 'confirmed', kind: 'entity', source_authority: 'user_import', scope: ['shared'], outlineIds: [], createdAt: Date.now() };
+        state.settings.push(root);
+        logChange('create', root.id, null, root);
+      }
+      entityRoots.set(key, root);
+      return root;
+    };
+    const matchingOutline = (candidate) => {
+      if (candidate.outlineId) {
+        const byId = state.outline.find((node) => node.id === candidate.outlineId);
+        if (byId) return byId;
+      }
+      const title = typeof candidate.outlineTitle === 'string' ? candidate.outlineTitle.trim() : '';
+      return title ? state.outline.find((node) => normalizeName(node.title) === normalizeName(title)) || null : null;
+    };
+    const findOrCreateOutline = (candidate, quote) => {
+      let outline = matchingOutline(candidate);
+      const title = typeof candidate.outlineTitle === 'string' ? candidate.outlineTitle.trim().slice(0, 80) : '';
+      if (!outline && title && text.includes(title) && Number(candidate.confidence) >= 0.65) {
+        outline = { id: id('outline'), projectId: state.projectId, type: /章/.test(title) ? 'chapter' : 'scene', title, summary: quote.slice(0, 180), eventIds: [], children: [], createdAt: Date.now() };
+        state.outline.push(outline);
+        logChange('outline_create', outline.id, null, outline);
+      }
+      if (!outline && !state.outline.length) {
+        outline = { id: id('outline'), projectId: state.projectId, type: 'chapter', title: `导入剧情 · ${source.id.slice(-8)}`, summary: quote.slice(0, 180), eventIds: [], children: [], createdAt: Date.now() };
+        state.outline.push(outline);
+        logChange('outline_create', outline.id, null, outline);
+      }
+      if (outline && !state.activeOutlineId) state.activeOutlineId = outline.id;
+      return outline;
+    };
+
+    const orderedCandidates = [
+      ...extracted.filter(({ candidate }) => candidate.kind === 'setting'),
+      ...extracted.filter(({ candidate }) => candidate.kind !== 'setting')
+    ];
+    for (const { candidate, chunk } of orderedCandidates) {
+      const quote = typeof candidate.evidenceQuote === 'string' ? candidate.evidenceQuote : '';
+      if (!quote || quote.length < 2) continue;
+      const localOffset = chunk.text.indexOf(quote);
+      if (localOffset < 0) continue;
+      const start = chunk.start + localOffset;
+      const end = start + quote.length;
+      if (text.slice(start, end) !== quote) continue;
+      const kind = ['setting', 'event', 'experience'].includes(candidate.kind) ? candidate.kind : '';
+      if (!kind) continue;
+      const rootType = rootTypes.has(candidate.rootType) ? candidate.rootType : '其他';
+      const entityName = (typeof candidate.entityName === 'string' && candidate.entityName.trim()) || rootType;
+      const title = (typeof candidate.title === 'string' && candidate.title.trim()) || quote.slice(0, 24);
+      const confidence = Math.max(0, Math.min(1, Number(candidate.confidence) || 0));
+      const sourceRef = { id: id('source-ref'), sourceId: source.id, textSnippet: quote.slice(0, 240), batchId: source.id };
+      const evidence = { sourceId: source.id, start, end, quote };
+      const itemKey = `${kind}:${rootType}:${normalizeName(entityName)}:${normalizeName(title)}:${normalizeName(quote)}`;
+      if (acceptedKeys.has(itemKey)) continue;
+      acceptedKeys.add(itemKey);
+
+      if (kind === 'setting') {
+        groupedKeys.add(`${rootType}:${normalizeName(entityName)}`);
+        const ambiguousIds = Array.isArray(candidate.ambiguousEntityIds)
+          ? candidate.ambiguousEntityIds.filter((settingId) => state.settings.some((node) => node.id === settingId && !node.parentId))
+          : [];
+        const ambiguous = ambiguousIds.length > 1;
+        const root = ambiguous ? null : addEntityRoot(rootType, entityName);
+        const duplicate = root && state.settings.find((node) => node.parentId === root.id && normalizeName(node.title) === normalizeName(title) && node.content === quote && node.status === 'confirmed');
+        if (duplicate) continue;
+        const conflictTarget = typeof candidate.conflictsWithSettingId === 'string'
+          ? state.settings.find((node) => node.id === candidate.conflictsWithSettingId && node.status === 'confirmed')
+          : null;
+        const conflict = Boolean(root && conflictTarget && confidence >= 0.9 && candidate.sameProperty === true && candidate.mutuallyExclusive === true && (conflictTarget.id === root.id || conflictTarget.parentId === root.id));
+        const status = conflict ? 'conflict' : ambiguous ? 'ambiguous' : 'confirmed';
+        const outline = matchingOutline(candidate);
+        const node = {
+          id: id('setting'), projectId: state.projectId, parentId: root?.id || null, rootType, title, content: quote,
+          status, disposition: status === 'confirmed' ? 'auto_confirmed' : status,
+          impact: candidate.impact === 'high' ? 'high' : candidate.impact === 'medium' ? 'medium' : 'low',
+          confidence, source_authority: 'user_import', evidence_span: evidence, evidence_spans: [evidence],
+          source: sourceName, sourceRefs: [sourceRef], scope: ['shared'], outlineIds: outline ? [outline.id] : [],
+          entityRefs: ambiguous ? ambiguousIds : root ? [root.id] : [], createdAt: Date.now()
+        };
+        state.settings.push(node);
+        imported.push(node);
+        logChange('create', node.id, null, node);
+        if (status === 'conflict' || status === 'ambiguous') pendingItems.push(node);
+        continue;
+      }
+
+      const names = Array.isArray(candidate.characterNames) ? candidate.characterNames : [];
+      const characterRoots = names.map((name) => state.settings.find((node) => !node.parentId && node.rootType === '人物' && normalizeName(node.title) === normalizeName(name))).filter(Boolean);
+      const outline = findOrCreateOutline(candidate, quote);
+      if (kind === 'experience' && characterRoots.length) {
+        const experienceRoot = characterRoots[0];
+        const duplicateExperience = state.settings.find((node) => node.parentId === experienceRoot.id && node.kind === 'character_experience' && node.content === quote && node.status === 'confirmed');
+        if (!duplicateExperience) {
+          const experience = {
+            id: id('setting'), projectId: state.projectId, parentId: experienceRoot.id, rootType: '人物', kind: 'character_experience',
+            title, content: quote, status: 'confirmed', disposition: 'auto_confirmed', impact: candidate.impact === 'high' ? 'high' : candidate.impact === 'medium' ? 'medium' : 'low',
+            confidence, source_authority: 'user_import', evidence_span: evidence, evidence_spans: [evidence], source: sourceName, sourceRefs: [sourceRef],
+            scope: ['shared'], outlineIds: outline ? [outline.id] : [], entityRefs: [experienceRoot.id], createdAt: Date.now()
+          };
+          state.settings.push(experience);
+          imported.push(experience);
+          logChange('create', experience.id, null, experience);
+        }
+      }
+      const event = {
+        id: id('event'), projectId: state.projectId, type: kind === 'experience' ? 'character_experience' : 'event',
+        title, content: quote, status: 'confirmed', source_authority: 'user_import', evidence_span: evidence,
+        sourceRefs: [sourceRef], outlineIds: outline ? [outline.id] : [], entityRefs: characterRoots.map((root) => root.id),
+        characterIds: characterRoots.map((root) => root.id), createdAt: Date.now()
+      };
+      state.events.push(event);
+      if (outline) outline.eventIds = [...new Set([...(outline.eventIds || []), event.id])];
+      else state.unplacedPlot.push({ ...event, id: id('unplaced'), eventId: event.id });
+      plotItems.push(event);
+    }
+
+    await onProgress('保存归位结果', 88);
+    if (!imported.length && !plotItems.length) throw new Error('模型没有返回可核对的原文证据。原文没有保存，项目数据已回滚，请重试或更换模型。');
+    state.sources.push(source);
+    const uniqueImported = [...new Map(imported.map((node) => [node.id, node])).values()];
+    state.lastExtraction = { status: 'success', candidateIds: uniqueImported.map((node) => node.id), error: null, completedAt: Date.now() };
+    const conversation = activeConversation();
+    if (conversation.id) conversation.messages.push({
+      id: id('message'), projectId: state.projectId, role: 'assistant',
+      content: `整理完成：设定按 ${groupedKeys.size} 个实体/主题归组，收录 ${uniqueImported.length} 条，剧情 ${plotItems.length} 条，需确认 ${pendingItems.length} 条。`,
+      createdAt: Date.now(), extractedCandidateIds: uniqueImported.map((node) => node.id)
+    });
+    lastSnapshot = before;
+    persist(); render();
+    await onProgress('完成', 100);
+    return { importedCount: uniqueImported.length, plotCount: plotItems.length, pendingCount: pendingItems.length, outlineTitle: activeOutline()?.title || (plotItems.length ? '未归位剧情' : '当前项目') };
+  } catch (error) {
+    const request = state.lastRequest;
+    state = before;
+    if (request) state.lastRequest = request;
+    state.lastExtraction = { status: 'failed', candidateIds: [], error: error.message, failedAt: Date.now() };
+    lastSnapshot = previousSnapshot;
+    persist(); render();
+    throw error;
+  }
+}
 async function runImportTask() {
   const text = elements.importText.value || importFileText;
   const sourceName = $('#importFileName').textContent || '粘贴导入';
   if (!text.trim()) return toast('先粘贴或选择一段文本', 'error');
   lastImportJob = { text, sourceName };
-  $('#importProgress').hidden = false; $('#importProgressTitle').textContent = '正在整理'; $('#importResult').textContent = '';
-  $('#runImport').hidden = true; $('#doneImport').hidden = true;
+  const setText = (selector, value) => {
+    const element = $(selector);
+    if (element) element.textContent = value;
+  };
+  const setHidden = (selector, hidden) => {
+    const element = $(selector);
+    if (element) element.hidden = hidden;
+  };
+  setHidden('#importProgress', false);
+  setText('#importProgressTitle', '正在整理');
+  setText('#importResult', '');
+  setHidden('#runImport', true);
+  setHidden('#doneImport', true);
   try {
     const result = await importAndSort(text, sourceName, async (stage, percent) => {
-      $('#importProgressTitle').textContent = stage;
-      $('#importProgressPercent').textContent = `${percent}%`;
-      $('#importProgressBar').style.width = `${percent}%`;
+      setText('#importProgressTitle', stage);
+      setText('#importProgressPercent', `${percent}%`);
+      const progressBar = $('#importProgressBar');
+      if (progressBar) progressBar.style.width = `${percent}%`;
       await new Promise((resolve) => setTimeout(resolve, 120));
     });
-    $('#importProgressTitle').textContent = '整理完成';
-    $('#importResult').textContent = `已归位 ${result.importedCount + result.plotCount} 条（设定 ${result.importedCount}、剧情 ${result.plotCount}），需确认 ${result.pendingCount} 条。`;
-    $('#doneImport').hidden = false;
+    setText('#importProgressTitle', '整理完成');
+    setText('#importResult', `已归位 ${result.importedCount + result.plotCount} 条（设定 ${result.importedCount}、剧情 ${result.plotCount}），需确认 ${result.pendingCount} 条。`);
+    setHidden('#doneImport', false);
     toast(`已归入 ${result.outlineTitle}，新增 ${result.importedCount} 条`);
   } catch (error) {
-    $('#importProgressTitle').textContent = '整理失败';
-    $('#importResult').textContent = error.message;
-    $('#runImport').hidden = false; $('#runImport').textContent = '重试整理';
+    setText('#importProgressTitle', '整理失败');
+    setText('#importResult', error.message);
+    setHidden('#runImport', false);
+    setText('#runImport', '重试整理');
   }
 }
 
