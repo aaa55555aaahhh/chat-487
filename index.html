@@ -4,10 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f7f7f5">
+  <meta name="color-scheme" content="light">
   <title>枝间 · 创作设定助手</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -37,7 +35,7 @@
           <div class="welcome-glyph">✳</div>
           <p class="eyebrow" id="welcomeEyebrow">创作工作区</p>
           <h1 id="welcomeTitle">新建项目，开始梳理你的故事</h1>
-          <p class="welcome-copy" id="welcomeCopy">设定、对话与来源均保存在本地，随时可导出备份。</p>
+          <p class="welcome-copy" id="welcomeCopy">设定、对话与来源仅保存在本机，不上传云端；可随时导出备份。</p>
           <div class="empty-actions" id="emptyProjectActions"><button class="primary-button" id="welcomeCreateProject">新建项目</button><button class="top-button" id="welcomeImport">导入文本</button></div>
           <div class="suggestion-row" id="starterSuggestions" hidden>
             <button class="suggestion" data-prompt="帮我梳理这个故事的世界观设定，并指出明显缺口。"><span>✦</span> 梳理世界观</button>
@@ -76,7 +74,7 @@
     <button class="export-option" data-export="reading"><span class="export-icon">≡</span><span><strong>阅读版本</strong><small>按大纲与设定树整理为 Markdown 文档</small></span><span class="export-arrow">→</span></button>
     <button class="export-option" data-export="ai"><span class="export-icon">✳</span><span><strong>喂给 AI</strong><small>导出当前上下文相关的已确认正典</small></span><span class="export-arrow">→</span></button>
     <div class="restore-row"><span>已有备份文件？</span><button id="restoreBackup">恢复为新项目</button><input id="backupInput" type="file" accept=".zip" hidden></div>
-    <div class="export-footnote">导出文件仅保存在本地设备；API 密钥不会包含在备份中。</div>
+    <div class="export-footnote">项目数据仅保存在本机设备，不上传云端。导出文件仅保存在本地；API 密钥不会包含在备份中。</div>
   </section>
   <section class="drawer settings-drawer" id="settingsDrawer" aria-hidden="true">
     <div class="drawer-header"><div><span class="panel-kicker">PREFERENCES</span><h2>设置</h2></div><button class="icon-button touch-target" data-close-drawer>×</button></div>

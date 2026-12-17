@@ -171,17 +171,36 @@ function renderModelMenu() {
   $('#modelPicker').setAttribute('aria-expanded', 'true');
 }
 
-function persist() {
+let persistTimer = null;
+function persistNow() {
   if (state.projectId) {
     const index = projects.findIndex((project) => project.projectId === state.projectId);
     if (index >= 0) projects[index] = state;
     else projects.push(state);
   }
-  localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ activeProjectId: state.projectId, projects }));
-  localStorage.removeItem(STORAGE_KEY);
-  $('.save-status').innerHTML = '<i></i> 已保存';
+  try {
+    localStorage.setItem(WORKSPACE_KEY, JSON.stringify({ activeProjectId: state.projectId, projects }));
+    localStorage.removeItem(STORAGE_KEY);
+    const status = $('.save-status');
+    if (status) status.innerHTML = '<i></i> 已保存（本机）';
+  } catch (error) {
+    const status = $('.save-status');
+    if (status) status.innerHTML = '<i></i> 保存失败：本地空间不足';
+    console.error(error);
+  }
 }
-
+function persist(immediate = false) {
+  if (immediate) {
+    if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; }
+    persistNow();
+    return;
+  }
+  if (persistTimer) clearTimeout(persistTimer);
+  const status = $('.save-status');
+  if (status) status.innerHTML = '<i></i> 保存中…';
+  persistTimer = setTimeout(() => { persistTimer = null; persistNow(); }, 300);
+}
+function flushPersist() { if (persistTimer) { clearTimeout(persistTimer); persistTimer = null; persistNow(); } }
 function escapeHTML(value = '') {
   return String(value).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 }
