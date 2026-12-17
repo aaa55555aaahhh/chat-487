@@ -1,0 +1,10 @@
+﻿# Local browser exports and temporary files
+*.zip
+*.backup
+*.bak
+*.tmp
+*.png
+*.jpg
+*.jpeg
+*.webp
+.DS_Store

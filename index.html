@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f7f5">
+  <title>枝间 · 创作设定助手</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar">
+      <div class="brand"><div class="brand-mark">枝</div><span>枝间</span><button class="icon-button sidebar-collapse" id="collapseSidebar" aria-label="收起侧栏">‹</button></div>
+      <button class="new-chat" id="newChat"><span>＋</span> 新对话 <kbd>Ctrl K</kbd></button>
+      <div class="side-label">工作空间</div>
+      <button class="project-select" id="projectSelect"><span class="project-dot"></span><span id="projectName">选择项目</span><span class="chevron">⌄</span></button>
+      <div class="side-label recent-label">最近对话 <button class="icon-button tiny" aria-label="更多">···</button></div>
+      <div class="conversation-list" id="conversationList"></div>
+      <div class="sidebar-bottom">
+        <button class="side-link" id="treeShortcut"><span class="side-icon">⌘</span> 设定树 <span class="count" id="settingCount">0</span></button>
+        <button class="side-link" id="settingsShortcut"><span class="side-icon">⚙</span> 设置</button>
+        <div class="profile"><div class="avatar">○</div><div><strong>本地工作区</strong><small>未登录</small></div></div>
+      </div>
+    </aside>
+
+    <main class="main-area">
+      <header class="topbar">
+        <button class="icon-button mobile-menu touch-target" id="mobileMenu" aria-label="打开菜单">☰</button><div class="breadcrumbs"><span id="crumbProject">未选择项目</span><span class="crumb-sep">/</span><span class="crumb-current" id="conversationTitle"></span></div>
+      <div class="top-actions"><button class="icon-button collapsed-settings touch-target" id="collapsedSettingsShortcut" aria-label="设置">⚙</button><span class="save-status"><i></i> 已保存</span><button class="top-button" id="exportOpen"><span>↥</span> 导出</button><button class="avatar small-avatar">○</button></div>
+      </header>
+
+      <section class="chat-view" id="chatView">
+        <div class="welcome" id="welcome">
+          <div class="welcome-glyph">✳</div>
+          <p class="eyebrow" id="welcomeEyebrow">创作工作区</p>
+          <h1 id="welcomeTitle">新建项目，开始梳理你的故事</h1>
+          <p class="welcome-copy" id="welcomeCopy">设定、对话与来源均保存在本地，随时可导出备份。</p>
+          <div class="empty-actions" id="emptyProjectActions"><button class="primary-button" id="welcomeCreateProject">新建项目</button><button class="top-button" id="welcomeImport">导入文本</button></div>
+          <div class="suggestion-row" id="starterSuggestions" hidden>
+            <button class="suggestion" data-prompt="帮我梳理这个故事的世界观设定，并指出明显缺口。"><span>✦</span> 梳理世界观</button>
+            <button class="suggestion" data-prompt="我们继续刚才的剧情。请先回顾与当前章节相关的设定。"><span>↗</span> 续写剧情</button>
+            <button class="suggestion" data-prompt="我想导入一段已有设定，请帮我整理归类。"><span>＋</span> 导入并整理</button>
+          </div>
+        </div>
+        <div class="message-list" id="messageList" aria-live="polite"></div>
+        <div class="chat-bottom">
+          <div class="composer-wrap">
+            <div class="injection-strip" id="injectionStrip"><button class="context-indicator" id="injectionDetails" title="查看当前上下文"><span class="injection-dot"></span><span id="injectionCount">0</span><span class="current-outline-label" id="currentOutlineLabel">未识别章节</span><span class="context-chevron">⌃</span></button></div>
+            <div class="conflict-feed" id="conflictFeed"></div>
+            <form class="composer" id="composer">
+              <textarea id="messageInput" rows="1" placeholder="写下你的想法…" aria-label="消息内容"></textarea>
+              <div class="composer-tools"><div class="left-tools"><button type="button" class="tool-button" id="importOpen"><span>↥</span> 导入文本</button><button type="button" class="tool-button model-picker" id="modelPicker" aria-haspopup="listbox" aria-expanded="false"><span class="model-dot"></span><span id="currentModelLabel">未配置模型</span><span class="chevron">⌄</span></button><span class="tool-divider"></span><button type="button" class="tool-icon" id="contextButton" title="当前上下文">◉</button></div><button type="submit" class="send-button" id="sendButton" aria-label="发送">↑</button></div>
+            </form>
+            <p class="composer-note">枝间会辅助整理新设定，但只有你确认后才会写入正典。</p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+  </div>
+
+  <div class="overlay" id="overlay" hidden></div>
+  <section class="drawer" id="treeDrawer" aria-hidden="true">
+    <div class="drawer-header"><div><span class="panel-kicker">KNOWLEDGE</span><h2>设定与大纲</h2></div><button class="icon-button touch-target" data-close-drawer>×</button></div>
+    <div class="knowledge-tabs"><button class="knowledge-tab active" data-knowledge-tab="settings">设定树</button><button class="knowledge-tab" data-knowledge-tab="outline">大纲</button></div>
+    <div class="knowledge-pane active" id="settingsPane"><div class="pending-bar"><button id="pendingFilter">待确认 <b id="pendingCount">0</b></button><span class="conflict-count" id="conflictCount"></span><button class="text-button" id="undoLatest">撤销最近变更</button></div><div class="drawer-toolbar"><div class="search-box"><span>⌕</span><input id="treeSearch" placeholder="搜索设定…"></div><button class="filter-button" id="treeFilter">全部状态⌄</button></div><div class="drawer-tree" id="fullTree"></div><button class="secondary-add" id="addSetting">＋ 添加设定</button></div>
+    <div class="knowledge-pane" id="outlinePane"><p class="drawer-intro">选择当前写作章节。新设定会自动关联到对应章节，视角由系统在后台识别。</p><div class="outline-list" id="outlineList"></div><button class="secondary-add" id="addOutline">＋ 添加章节</button></div>
+  </section>
+  <section class="drawer export-drawer" id="exportDrawer" aria-hidden="true">
+    <div class="drawer-header"><div><span class="panel-kicker">TAKE YOUR STORY</span><h2>导出项目</h2></div><button class="icon-button touch-target" data-close-drawer>×</button></div>
+    <p class="drawer-intro">选择导出版本，系统会按当前项目自动整理内容。</p><p class="export-context" id="exportContext">当前范围：未选择项目</p>
+    <button class="export-option" data-export="backup"><span class="export-icon">▣</span><span><strong>备份项目</strong><small>完整保留设定、来源与对话，便于后续恢复</small></span><span class="export-arrow">→</span></button>
+    <button class="export-option" data-export="reading"><span class="export-icon">≡</span><span><strong>阅读版本</strong><small>按大纲与设定树整理为 Markdown 文档</small></span><span class="export-arrow">→</span></button>
+    <button class="export-option" data-export="ai"><span class="export-icon">✳</span><span><strong>喂给 AI</strong><small>导出当前上下文相关的已确认正典</small></span><span class="export-arrow">→</span></button>
+    <div class="restore-row"><span>已有备份文件？</span><button id="restoreBackup">恢复为新项目</button><input id="backupInput" type="file" accept=".zip" hidden></div>
+    <div class="export-footnote">导出文件仅保存在本地设备；API 密钥不会包含在备份中。</div>
+  </section>
+  <section class="drawer settings-drawer" id="settingsDrawer" aria-hidden="true">
+    <div class="drawer-header"><div><span class="panel-kicker">PREFERENCES</span><h2>设置</h2></div><button class="icon-button touch-target" data-close-drawer>×</button></div>
+    <div class="settings-group model-config-group"><h3>模型配置</h3><div id="configuredModels"></div><button type="button" class="text-button" id="addModelConfig">＋ 添加模型配置</button><div id="modelConfigForm" hidden><label class="field-label" for="modelDisplayName">配置名称</label><input id="modelDisplayName" placeholder="例如：日常创作模型"><label class="field-label" for="provider">服务商</label><select id="provider"><option value="none">未配置模型</option><option value="openai">OpenAI 兼容 API</option></select><label class="field-label" for="apiBase">API 地址</label><input id="apiBase" placeholder="https://api.openai.com/v1"><label class="field-label" for="modelName">模型名称</label><input id="modelName" placeholder="模型名称"><label class="field-label" for="apiKey">API Key</label><input id="apiKey" type="password" placeholder="仅保存在此浏览器"><p class="field-hint">模型配置仅保存在本机浏览器中，不会随项目导出包一并导出。</p><button class="primary-button" id="saveSettings">保存模型配置</button><button type="button" class="text-button" id="cancelModelConfig">取消</button></div></div>
+    <details class="settings-group settings-fold"><summary>调试</summary><p class="field-hint">后台自动识别当前写作上下文，以下信息只用于排查。</p><div class="debug-card" id="debugSummary"></div><button class="text-button" id="debugDetails">查看本轮检索与抽取</button><button class="text-button" id="retryExtraction" hidden>重试失败任务</button></details>
+    <details class="settings-group settings-fold"><summary>导入规则</summary><p class="field-hint">系统会自动识别人物、地点、事件和世界观规则，并关联到当前大纲节点。新内容默认作为建议或草稿保存，确认后才会成为正典。</p><p class="field-hint">视角由后台根据写作上下文判断，无需手动设置。</p></details>
+    <div class="settings-group"><h3>数据管理</h3><button class="danger-button" id="clearProject">清空当前项目</button></div>
+  </section>
+  <section class="modal" id="outlineModal" aria-hidden="true"><div class="modal-head"><div><span class="panel-kicker">OUTLINE</span><h2 id="outlineModalTitle">添加章节</h2></div><button class="icon-button touch-target" data-close-modal>×</button></div><label class="field-label" for="outlineTitleInput">章节名称</label><input class="outline-title-input" id="outlineTitleInput" placeholder="输入章节名称"><div class="modal-footer"><span></span><button class="primary-button" id="saveOutline">保存章节</button></div></section>
+  <section class="modal" id="importModal" aria-hidden="true">
+    <div class="modal-head"><div><span class="panel-kicker">ADD TO YOUR PROJECT</span><h2>导入文本</h2></div><button class="icon-button touch-target" data-close-modal>×</button></div>
+    <p class="modal-copy">粘贴设定或剧情文本，系统会自动提取并归类到对应位置。</p>
+    <div class="drop-zone" id="dropZone"><span class="drop-icon">↥</span><strong>拖入文件，或 <button id="chooseFile">浏览文件</button></strong><small>支持 TXT、Markdown</small><input id="fileInput" type="file" accept=".txt,.md,.markdown" hidden></div>
+    <textarea id="importText" class="import-text" placeholder="也可以直接粘贴文本…"></textarea>
+    <div class="import-progress" id="importProgress" hidden><div class="import-progress-head"><strong id="importProgressTitle">正在整理</strong><span id="importProgressPercent">0%</span></div><div class="progress-track"><i id="importProgressBar"></i></div><div class="progress-steps" id="importProgressSteps"><span>分块</span><span>→</span><span>归位</span><span>→</span><span>合并</span><span>→</span><span>完成</span></div><p id="importResult"></p></div>
+    <div class="modal-footer"><span id="importFileName"></span><button class="primary-button" id="runImport">开始整理 <span>→</span></button><button class="primary-button" id="doneImport" hidden>完成</button></div>
+  </section>
+  <section class="modal compact-modal" id="settingModal" aria-hidden="true">
+    <div class="modal-head"><div><span class="panel-kicker">NEW DETAIL</span><h2>添加设定</h2></div><button class="icon-button touch-target" data-close-modal>×</button></div>
+    <label class="field-label">设定名称</label><input id="newSettingTitle" placeholder="设定名称"><label class="field-label">内容</label><textarea id="newSettingContent" class="import-text short" placeholder="写下这条设定…"></textarea><div class="modal-footer"><span>保存为正典设定</span><button class="primary-button" id="saveSettingNode">保存设定</button></div>
+  </section>
+  <section class="modal detail-modal" id="nodeModal" aria-hidden="true"><div class="modal-head"><div><span class="panel-kicker" id="nodeTypeLabel">SETTING</span><h2 id="nodeTitle">设定详情</h2></div><button class="icon-button touch-target" data-close-modal>×</button></div><div class="node-status" id="nodeStatus"></div><p class="node-content" id="nodeContent"></p><div class="source-card"><span>来源</span><p id="nodeSource">手动添加</p></div><div class="node-parent-control"><label class="field-label" for="nodeParent">移动到</label><select id="nodeParent"></select><p class="field-hint">合并设定暂不支持，可在设定树中分别查看。</p></div><div class="node-actions"><button class="text-button danger-text" id="deleteNode">删除</button><button class="text-button" id="renameNode">改名</button><button class="primary-button" id="confirmNode">确认并设为正典</button></div></section>
+  <section class="modal context-modal" id="contextModal" aria-hidden="true"><div class="modal-head"><div><span class="panel-kicker">AUTO-DETECTED</span><h2>本轮上下文</h2></div><button class="icon-button touch-target" data-close-modal>×</button></div><p class="context-readonly-note">以下信息由系统根据当前对话自动识别，仅供核对。</p><div class="context-detail-grid"><span>大纲节点</span><strong id="contextOutline">未识别</strong><span>相关人物</span><strong id="contextCharacters">未识别</strong><span>场景类型</span><strong id="contextScene">混合</strong><span>注入设定</span><strong id="contextInjected">0 条</strong></div><div id="contextSettingList" class="context-setting-list"></div></section>
+  <section class="modal project-modal" id="projectModal" aria-hidden="true"><div class="modal-head"><div><span class="panel-kicker">WORKSPACE</span><h2>项目</h2></div><button class="icon-button touch-target" data-close-modal>×</button></div><div id="projectList" class="project-list"></div><div class="project-create-row"><input id="newProjectName" placeholder="新项目名称"><button class="primary-button" id="createProject">新建</button></div></section>
+  <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
