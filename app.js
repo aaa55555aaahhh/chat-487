@@ -25,42 +25,17 @@ function loadState() {
     const workspace = JSON.parse(localStorage.getItem(WORKSPACE_KEY) || 'null');
     if (workspace?.projects?.length) {
       projects = workspace.projects;
+      projects.forEach(ensureProjectShape);
       return projects.find((project) => project.projectId === workspace.activeProjectId) || projects[0] || emptyProject();
     }
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
     if (!saved || !Array.isArray(saved.settings)) return emptyProject();
-    const seedSettings = new Map([
-      ['s-world', ['雾海与旧城', '每逢朔月，浓雾会从海面漫过旧城。雾中灯塔的光只能被记得归途的人看见。']],
-      ['s-rule', ['雾潮规律', '雾潮每隔七日涨起一次，持续一夜。潮声停止后，旧城的街道会短暂改变。']],
-      ['s-char', ['A', '沉静、观察敏锐，不轻易谈论离开旧城的那段往事。习惯在说话前停顿片刻。']],
-      ['s-char-detail', ['归途记忆', 'A 记得旧港所有灯塔的方位，却说不清自己第一次来到这里的时间。']],
-      ['s-place', ['北岸灯塔', '灯塔位于旧港北岸，雾潮最深时会发出微弱的暖黄色光。']],
-      ['s-event', ['迟来的信', '第二章开篇，A 在灯塔门缝里发现一封没有署名的信。']]
-    ]);
-    const seedOutline = new Map([['outline-1', '第一章 · 雾起旧港'], ['outline-2', '第二章 · 灯塔来信']]);
-    const unchangedSeedIds = new Set(saved.settings.filter((node) => seedSettings.get(node.id)?.[0] === node.title && seedSettings.get(node.id)?.[1] === node.content).map((node) => node.id));
-    const isUnchangedOutline = (saved.outline || []).length === seedOutline.size && saved.outline.every((node) => seedOutline.get(node.id) === node.title);
-    const isKnownSample = saved.projectName === '雾海手记' && isUnchangedOutline && saved.settings.every((node) => unchangedSeedIds.has(node.id)) && saved.conversations?.every((conversation) => !conversation.messages?.length);
-    if (isKnownSample) {
-      localStorage.removeItem(STORAGE_KEY);
-      return emptyProject();
-    }
-    const migrated = { ...emptyProject(saved.projectName === '雾海手记' ? '我的项目' : saved.projectName || '我的项目'), ...saved };
+    const migrated = { ...emptyProject(saved.projectName || '我的项目'), ...saved };
     migrated.projectId ||= id('project');
-    migrated.projectName = saved.projectName === '雾海手记' ? '我的项目' : migrated.projectName;
-    migrated.settings = migrated.settings.filter((node) => !unchangedSeedIds.has(node.id));
+    ensureProjectShape(migrated);
     if (!migrated.conversations?.length) {
       const conversation = { id: id('conversation'), title: '新的对话', messages: [] };
       migrated.conversations = [conversation]; migrated.activeConversationId = conversation.id;
-    }
-    if (saved.projectName === '雾海手记') {
-      const removedOutlineIds = new Set((saved.outline || []).filter((node) => seedOutline.get(node.id) === node.title).map((node) => node.id));
-      migrated.outline = (migrated.outline || []).filter((node) => seedOutline.get(node.id) !== node.title);
-      const validOutlineIds = new Set(migrated.outline.map((node) => node.id));
-      migrated.activeOutlineId = validOutlineIds.has(migrated.activeOutlineId) ? migrated.activeOutlineId : (migrated.outline[0]?.id || null);
-      migrated.settings.forEach((node) => { node.outlineIds = (node.outlineIds || []).filter((outlineId) => validOutlineIds.has(outlineId)); });
-      const removedSampleIds = new Set([...unchangedSeedIds, ...removedOutlineIds]);
-      migrated.changeLog = (migrated.changeLog || []).filter((change) => !removedSampleIds.has(change.targetId));
     }
     projects = [migrated];
     return migrated;
@@ -68,7 +43,28 @@ function loadState() {
 }
 
 function emptyProject(name = '') {
-  return { projectId: null, projectName: name, conversations: [], activeConversationId: null, activeOutlineId: null, lastContext: { sceneType: 'mixed', characterIds: [], detectedAt: null }, lastExtraction: { status: 'idle', candidateIds: [], error: null }, outline: [], settings: [], sources: [], changeLog: [], lastInjectionIds: [] };
+  return { projectId: null, projectName: name, conversations: [], activeConversationId: null, activeOutlineId: null, lastContext: { sceneType: 'mixed', characterIds: [], detectedAt: null }, lastExtraction: { status: 'idle', candidateIds: [], error: null }, outline: [], settings: [], events: [], unplacedPlot: [], sources: [], changeLog: [], lastInjectionIds: [] };
+}
+
+function ensureProjectShape(project) {
+  project.events ||= [];
+  project.unplacedPlot ||= [];
+  project.outline ||= [];
+  project.settings ||= [];
+  project.sources ||= [];
+  project.changeLog ||= [];
+  project.conversations ||= [];
+  project.settings.forEach((setting) => { setting.projectId ||= project.projectId; });
+  project.events.forEach((event) => { event.projectId ||= project.projectId; });
+  project.sources.forEach((source) => { source.projectId ||= project.projectId; });
+  project.changeLog.forEach((change) => { change.projectId ||= project.projectId; });
+  project.conversations.forEach((conversation) => {
+    conversation.projectId = project.projectId;
+    conversation.inheritedSettingScope = 'project';
+    conversation.messages ||= [];
+    conversation.messages.forEach((message) => { message.projectId = project.projectId; });
+  });
+  return project;
 }
 
 function loadModelSettings() {
@@ -232,7 +228,7 @@ function render() {
   $('#welcomeTitle').textContent = hasProject ? '故事从哪里继续？' : '创建一个项目，开始你的故事';
   $('#welcomeCopy').textContent = hasProject ? '聊剧情、梳理设定，或导入已有文本。重要的细节会在后台慢慢归位。' : '设定、对话和来源会保存在本地，你可以随时导出备份。';
   $('#exportOpen').disabled = !hasProject;
-  const pending = state.settings.filter((setting) => ['suggested', 'draft', 'conflict'].includes(setting.status)).length;
+  const pending = state.settings.filter((setting) => ['conflict', 'ambiguous'].includes(setting.status) || (['suggested', 'draft', 'roleplay_line'].includes(setting.status) && setting.impact === 'high')).length;
   const conflictCount = state.settings.filter((setting) => setting.status === 'conflict').length;
   $('#pendingCount').textContent = pending;
   $('#conflictCount').textContent = conflictCount ? `矛盾 ${conflictCount}` : '';
@@ -332,7 +328,7 @@ function renderMessages() {
       return `<button class="citation" data-node="${escapeHTML(setting.id)}"><strong>${escapeHTML(setting.title)} · ${statusLabel(setting.status)}</strong><small>${escapeHTML(sourceLabel)}</small></button>`;
     }).join('');
     const retryButton = message.role === 'assistant' && message.previousUserMessageId ? `<button type="button" data-retry-message="${escapeHTML(message.id)}">重试</button>` : '';
-    return `<article class="message ${message.role === 'user' ? 'user' : 'assistant'}" data-message-id="${escapeHTML(message.id)}"><div class="message-avatar">${message.role === 'user' ? '你' : '枝'}</div><div class="message-body"><div class="message-text">${escapeHTML(message.content)}</div>${citations.length ? `<details class="message-citations"><summary>引用来源 ${citations.length} 条</summary><div class="citation-list">${citationList}</div></details>` : ''}<div class="message-actions"><button type="button" data-copy-message="${escapeHTML(message.id)}">复制</button>${retryButton}<button type="button" data-delete-message="${escapeHTML(message.id)}">删除</button></div><div class="message-meta">${message.role === 'user' ? '你' : '枝间'} · ${new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</div></div></article>`;
+    return `<article class="message ${message.role === 'user' ? 'user' : 'assistant'}" data-message-id="${escapeHTML(message.id)}"><div class="message-avatar">${message.role === 'user' ? '你' : 'C'}</div><div class="message-body"><div class="message-text">${escapeHTML(message.content)}</div>${citations.length ? `<details class="message-citations"><summary>引用来源 ${citations.length} 条</summary><div class="citation-list">${citationList}</div></details>` : ''}<div class="message-actions"><button type="button" data-copy-message="${escapeHTML(message.id)}">复制</button>${retryButton}<button type="button" data-delete-message="${escapeHTML(message.id)}">删除</button></div><div class="message-meta">${message.role === 'user' ? '你' : 'chat for'} · ${new Date(message.createdAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</div></div></article>`;
   }).join('');
   elements.messageList.scrollTop = elements.messageList.scrollHeight;
   $$('[data-node]').forEach((button) => button.addEventListener('click', () => openNode(button.dataset.node)));
@@ -362,7 +358,7 @@ function createProject(name) {
   if (!name.trim()) return toast('请输入项目名称', 'error');
   const project = emptyProject(name.trim());
   project.projectId = id('project');
-  const conversation = { id: id('conversation'), title: '新的对话', messages: [] };
+  const conversation = { id: id('conversation'), projectId: project.projectId, inheritedSettingScope: 'project', title: '新的对话', messages: [] };
   project.conversations = [conversation]; project.activeConversationId = conversation.id;
   projects.push(project); lastSnapshot = null; state = project; persist(); render(); closeModals();
   $('#newProjectName').value = '';
@@ -425,12 +421,16 @@ function renderInjectionIndicator() {
 function renderOutline() {
   const list = $('#outlineList');
   const draw = (node, depth = 0) => {
-    const linked = state.settings.filter((setting) => setting.outlineIds?.includes(node.id)).length;
-    const linkedNodes = state.settings.filter((setting) => setting.outlineIds?.includes(node.id));
-    const linkedList = node.id === state.activeOutlineId && linkedNodes.length ? `<div class="outline-linked-list">${linkedNodes.map((setting) => `<button data-node="${escapeHTML(setting.id)}"><span class="tree-status-label ${escapeHTML(setting.status)}">${statusLabel(setting.status)}</span>${escapeHTML(setting.title)}</button>`).join('')}</div>` : '';
+    const linkedSettings = state.settings.filter((setting) => setting.outlineIds?.includes(node.id));
+    const linkedEvents = (state.events || []).filter((event) => event.outlineIds?.includes(node.id));
+    const linked = linkedSettings.length + linkedEvents.length;
+    const linkedNodes = linkedSettings;
+    const linkedList = node.id === state.activeOutlineId && linked ? `<div class="outline-linked-list">${linkedNodes.map((setting) => `<button data-node="${escapeHTML(setting.id)}"><span class="tree-status-label ${escapeHTML(setting.status)}">${statusLabel(setting.status)}</span>${escapeHTML(setting.title)}</button>`).join('')}${linkedEvents.map((event) => `<div class="outline-event"><span>剧情</span><strong>${escapeHTML(event.title)}</strong><small>${escapeHTML(event.content)}</small></div>`).join('')}</div>` : '';
     return `<div class="outline-row-wrap"><button class="outline-row ${node.id === state.activeOutlineId ? 'active' : ''}" data-outline="${escapeHTML(node.id)}" style="--depth:${depth}"><span class="outline-marker">${node.type === 'chapter' ? '§' : '·'}</span><span class="outline-title">${escapeHTML(node.title)}</span><span class="outline-linked">${linked} 条设定</span></button><button class="outline-rename" type="button" data-rename-outline="${escapeHTML(node.id)}" aria-label="重命名章节">✎</button></div>${linkedList}${(node.children || []).map((child) => draw(child, depth + 1)).join('')}`;
   };
-  list.innerHTML = (state.outline || []).map((node) => draw(node)).join('') || '<p class="field-hint">还没有大纲节点。导入大纲文本后会自动整理到这里。</p>';
+  const events = (state.events || []).filter((event) => !event.outlineIds?.length);
+  const unplaced = events.length ? `<div class="unplaced-plot"><strong>未归位剧情 ${events.length} 条</strong>${events.map((event) => `<p>${escapeHTML(event.content)}</p>`).join('')}</div>` : '';
+  list.innerHTML = (state.outline || []).map((node) => draw(node)).join('') + unplaced || '<p class="field-hint">还没有大纲节点。导入大纲文本后会自动整理到这里。</p>';
   $$('#outlineList [data-outline]').forEach((button) => button.addEventListener('click', () => {
     state.activeOutlineId = button.dataset.outline;
     persist(); render();
@@ -736,36 +736,98 @@ async function importAndSort(rawText, sourceName = '粘贴导入', onProgress = 
   if (!text) return toast('先粘贴或选择一段文本', 'error');
   snapshot();
   await onProgress('分块', 20);
-  const chunks = text.split(/\n{2,}|(?<=[。！？])\s*(?=[\p{L}A-C])/u).map((chunk) => chunk.trim()).filter((chunk) => chunk.length > 5);
+  const chunks = text.split(/\n{2,}/).flatMap((paragraph) => paragraph.split(/(?<=[。！？])\s*/u)).map((chunk) => chunk.trim()).filter((chunk) => chunk.length > 5);
   if (!chunks.length) throw new Error('没有找到可整理的有效文本');
   await onProgress('归位', 48);
   const imported = [];
-  const source = { id: id('source'), type: 'import', name: sourceName, text, createdAt: Date.now() };
+  const plotItems = [];
+  const pendingItems = [];
+  const source = { id: id('source'), projectId: state.projectId, type: 'import', name: sourceName, text, createdAt: Date.now() };
+  const settingSignals = /世界|规则|只能|必须|不能|每逢|每隔|性格|习惯|外貌|关系|称为|位于|属于|制度|能力|特征/;
+  const plotSignals = /第.{0,3}[章节]|之后|随后|接着|发现|遇到|离开|来到|失去|受伤|发生|说道|问道|回到|进入|救下|收到|当晚|次日|终于|突然|走进|转身/;
+  const metaSignals = /^(?:作者(?:备注|说明)?[：:]|备注[：:]|注[：:]|标题[：:]|目录(?:\s|$)|大纲(?:\s|$)|TODO\b|待补充(?:\s|$))/i;
+  const sourceUnits = [];
+  let searchFrom = 0;
   chunks.forEach((chunk) => {
+    const start = text.indexOf(chunk, searchFrom);
+    if (start < 0) return;
+    sourceUnits.push({ text: chunk, start, end: start + chunk.length });
+    searchFrom = start + chunk.length;
+  });
+  const classify = (chunk) => {
+    if (metaSignals.test(chunk)) return 'meta';
+    const hasSetting = settingSignals.test(chunk);
+    const hasPlot = plotSignals.test(chunk);
+    if (hasSetting && hasPlot) return 'mixed';
+    if (hasPlot) return 'plot';
+    if (hasSetting) return 'setting';
+    return /[“”「」\"].+[。！？]?$/.test(chunk) ? 'plot' : 'setting';
+  };
+  const findOrCreateOutline = (chunk) => {
+    const chapter = chunk.match(/第\s*([一二三四五六七八九十百\d]+)\s*[章节]/);
+    if (!chapter && !state.outline.length) {
+      const title = `导入片段 · ${source.id.slice(-8)}`;
+      const node = { id: id('outline'), type: 'chapter', title, summary: chunk.slice(0, 180), projectId: state.projectId, createdAt: Date.now() };
+      state.outline.push(node);
+      if (!state.activeOutlineId) state.activeOutlineId = node.id;
+      return node;
+    }
+    const title = chapter ? `第${chapter[1]}章` : (chunk.length > 32 ? `${chunk.slice(0, 31)}…` : chunk);
+    const existing = state.outline.find((node) => node.title === title || (chapter && node.title.includes(title)));
+    if (existing) return existing;
+    const node = { id: id('outline'), type: 'chapter', title, summary: chunk.slice(0, 180), createdAt: Date.now() };
+    state.outline.push(node);
+    if (!state.activeOutlineId) state.activeOutlineId = node.id;
+    return node;
+  };
+  const addPlot = (chunk, start, end) => {
+    const outline = findOrCreateOutline(chunk);
+    const sourceRef = { id: id('source-ref'), sourceId: source.id, textSnippet: chunk.slice(0, 240), batchId: source.id };
+    const event = { id: id('event'), projectId: state.projectId, type: 'character_experience', title: chunk.length > 36 ? `${chunk.slice(0, 35)}…` : chunk, content: chunk, status: 'confirmed', source_authority: 'user_import', evidence_span: { sourceId: source.id, start, end }, sourceRefs: [sourceRef], outlineIds: outline ? [outline.id] : [], entityRefs: [], createdAt: Date.now() };
+    const personMatch = chunk.match(/(?:人物|角色|主角)?\s*([ABC])(?=\s|[，,：:、]|$)/);
+    const character = personMatch && state.settings.find((setting) => setting.rootType === '人物' && setting.title === personMatch[1]);
+    if (character) { event.entityRefs.push(character.id); event.characterIds = [character.id]; }
+    state.events.push(event);
+    if (outline) outline.eventIds = [...new Set([...(outline.eventIds || []), event.id])];
+    else state.unplacedPlot.push(event);
+    plotItems.push(event);
+  };
+  const addSetting = (chunk, start, end) => {
     const type = guessRootType(chunk);
     const nameMatch = type === '人物' && chunk.match(/(?:人物|角色|主角)?\s*([ABC])(?:\s*[，,：:、]|$)/);
     const title = type === '人物' && nameMatch ? nameMatch[1] : chunk.length > 24 ? `${chunk.slice(0, 23)}…` : chunk;
-    const existing = state.settings.find((setting) => setting.title === title && setting.rootType === type && setting.status === 'confirmed');
+    const existing = state.settings.find((setting) => setting.rootType === type && setting.status === 'confirmed' && setting.content !== chunk && (setting.title === title || (type === '人物' && setting.title === title)));
     const parent = type === '人物' && nameMatch ? state.settings.find((setting) => setting.rootType === '人物' && setting.title === nameMatch[1]) : null;
     const sourceRef = { id: id('source-ref'), sourceId: source.id, textSnippet: chunk.slice(0, 240), batchId: source.id };
-    const node = { id: id('setting'), parentId: parent?.id || null, rootType: type, title, content: chunk, status: 'suggested', confidence: 0.76, source: sourceName, sourceRefs: [sourceRef], scope: ['shared'], outlineIds: activeOutline() ? [activeOutline().id] : [], createdAt: Date.now() };
-    const conflict = existing && existing.content !== chunk && existing.confidence >= 0.85 && node.confidence >= 0.85;
-    if (conflict) node.status = 'conflict';
-    if (!existing || existing.content !== chunk) {
-      state.settings.push(node);
-      imported.push(node);
-      logChange('create', node.id, null, node);
-    }
+    const node = { id: id('setting'), projectId: state.projectId, parentId: parent?.id || null, rootType: type, title, content: chunk, status: existing ? 'conflict' : 'confirmed', source_authority: 'user_import', evidence_span: { sourceId: source.id, start, end }, disposition: existing ? 'conflict' : 'auto_confirmed', impact: /新人物|新规则|关系|死亡|失去|背叛/.test(chunk) ? 'high' : 'low', confidence: 0.98, source: sourceName, sourceRefs: [sourceRef], scope: ['shared'], outlineIds: activeOutline() ? [activeOutline().id] : [], createdAt: Date.now() };
+    if (state.settings.some((setting) => setting.content === chunk && setting.rootType === type && setting.status === 'confirmed')) return;
+    state.settings.push(node);
+    imported.push(node);
+    if (['conflict', 'ambiguous'].includes(node.status) || (['suggested', 'draft', 'roleplay_line'].includes(node.status) && node.impact === 'high')) pendingItems.push(node);
+    logChange('create', node.id, null, node);
+  };
+  sourceUnits.forEach(({ text: chunk, start, end }) => {
+    const classification = classify(chunk);
+    if (classification === 'meta') return;
+    if (classification === 'plot') { addPlot(chunk, start, end); return; }
+    if (classification === 'setting') { addSetting(chunk, start, end); return; }
+    [...chunk.matchAll(/[^，,；;]+[，,；;]?/g)].forEach((match) => {
+      const clause = match[0].trim();
+      if (!clause) return;
+      const offset = match.index + match[0].indexOf(clause);
+      const clauseType = classify(clause);
+      if (clauseType === 'plot') addPlot(clause, start + offset, start + offset + clause.length);
+      else addSetting(clause, start + offset, start + offset + clause.length);
+    });
   });
   await onProgress('合并与冲突检查', 82);
   state.sources.push(source);
   state.lastExtraction = { status: 'success', candidateIds: imported.map((node) => node.id), error: null, completedAt: Date.now() };
-  const conversation = activeConversation();
-  conversation.messages.push({ id: id('message'), role: 'assistant', content: `文本已完成初步整理，共归入 ${imported.length} 条建议。你可以在设定树里逐条查看来源并确认。`, createdAt: Date.now(), extractedCandidateIds: imported.map((node) => node.id) });
+  activeConversation().messages.push({ id: id('message'), projectId: state.projectId, role: 'assistant', content: `文本已完成整理：设定 ${imported.length} 条、剧情 ${plotItems.length} 条、需确认 ${pendingItems.length} 条。`, createdAt: Date.now(), extractedCandidateIds: imported.map((node) => node.id) });
   persist();
   render();
   await onProgress('完成', 100);
-  return { importedCount: imported.length, outlineTitle: activeOutline()?.title || '当前项目' };
+  return { importedCount: imported.length, plotCount: plotItems.length, pendingCount: pendingItems.length, outlineTitle: activeOutline()?.title || (plotItems.length ? '未归位剧情' : '当前项目') };
 }
 
 async function runImportTask() {
@@ -783,7 +845,7 @@ async function runImportTask() {
       await new Promise((resolve) => setTimeout(resolve, 120));
     });
     $('#importProgressTitle').textContent = '整理完成';
-    $('#importResult').textContent = `已归入「${result.outlineTitle}」，新增 ${result.importedCount} 条建议，待确认 ${state.settings.filter((node) => ['suggested', 'draft', 'conflict'].includes(node.status)).length} 条。`;
+    $('#importResult').textContent = `已归位 ${result.importedCount + result.plotCount} 条（设定 ${result.importedCount}、剧情 ${result.plotCount}），需确认 ${result.pendingCount} 条。`;
     $('#doneImport').hidden = false;
     toast(`已归入 ${result.outlineTitle}，新增 ${result.importedCount} 条`);
   } catch (error) {
@@ -794,7 +856,18 @@ async function runImportTask() {
 }
 
 function exportReading() {
-  const lines = [`# ${state.projectName}`, '', '## 大纲', ...state.outline.map((node) => `- ${node.title}${node.summary ? ` — ${node.summary}` : ''}`), '', '## 设定'];
+  const lines = [`# ${state.projectName}`, '', '## 大纲'];
+  state.outline.forEach((node) => {
+    lines.push(`- ${node.title}${node.summary ? ` — ${node.summary}` : ''}`);
+    state.events.filter((event) => event.outlineIds?.includes(node.id)).forEach((event) => {
+      lines.push(`  - 剧情：${event.content}`);
+      const source = event.sourceRefs?.[0];
+      if (source) lines.push(`    来源：${source.textSnippet}`);
+    });
+  });
+  const unplacedEvents = (state.events || []).filter((event) => !event.outlineIds?.length);
+  if (unplacedEvents.length) lines.push('', '## 未归位剧情', ...unplacedEvents.map((event) => `- ${event.content}`));
+  lines.push('', '## 设定');
   const walk = (node, depth) => {
     lines.push(`${'  '.repeat(depth)}- **${node.title}** · ${statusLabel(node.status)}`);
     lines.push(`${'  '.repeat(depth + 1)}${node.content}`);
@@ -905,7 +978,7 @@ async function readZip(file) {
     const localExtraLength = view.getUint16(localOffset + 28, true);
     const dataOffset = localOffset + 30 + localNameLength + localExtraLength;
     const data = bytes.slice(dataOffset, dataOffset + compressedSize);
-    if (method !== 0) throw new Error('当前只支持枝间生成的无压缩备份');
+    if (method !== 0) throw new Error('当前只支持 chat for 生成的无压缩备份');
     entries[name] = decoder.decode(data);
     cursor += 46 + nameLength + extraLength + commentLength;
   }
@@ -922,17 +995,30 @@ async function restoreBackup(file) {
     const conversations = conversationsText.split('\n').filter(Boolean).map((line) => JSON.parse(line));
     const sources = JSON.parse(files['sources/sources.json'] || '[]');
     const changeLog = JSON.parse(files['change_log.json'] || '[]');
-    if (manifest.format !== 'zhijian-backup' || !Array.isArray(tree)) throw new Error('这不是可识别的枝间备份');
+    const events = JSON.parse(files['events.json'] || '[]');
+    const unplacedPlot = JSON.parse(files['unplaced_plot.json'] || '[]');
+    if (!['chat-for-backup', 'zhijian-backup'].includes(manifest.format) || !Array.isArray(tree)) throw new Error('这不是可识别的 chat for 备份');
     const restoredProject = emptyProject(`${manifest.projectName || '已恢复项目'}（恢复）`);
     restoredProject.projectId = id('project'); restoredProject.settings = tree; restoredProject.outline = outline;
+    tree.forEach((node) => { node.projectId = restoredProject.projectId; });
+    events.forEach((event) => { event.projectId = restoredProject.projectId; });
+    sources.forEach((source) => { source.projectId = restoredProject.projectId; });
+    changeLog.forEach((change) => { change.projectId = restoredProject.projectId; });
     restoredProject.activeOutlineId = outline.some((node) => node.id === manifest.activeOutlineId)
       ? manifest.activeOutlineId
       : (outline[0]?.id || null);
-    restoredProject.conversations = conversations.length ? conversations : [{ id: id('conversation'), title: '新的对话', messages: [] }];
+    restoredProject.conversations = conversations.length ? conversations : [{ id: id('conversation'), projectId: restoredProject.projectId, inheritedSettingScope: 'project', title: '新的对话', messages: [] }];
     restoredProject.activeConversationId = restoredProject.conversations.some((conversation) => conversation.id === manifest.activeConversationId)
       ? manifest.activeConversationId
       : (conversations[0]?.id || restoredProject.conversations[0].id);
+    restoredProject.conversations.forEach((conversation) => {
+      conversation.projectId = restoredProject.projectId;
+      conversation.inheritedSettingScope = 'project';
+      (conversation.messages || []).forEach((message) => { message.projectId = restoredProject.projectId; });
+    });
     restoredProject.sources = sources; restoredProject.changeLog = changeLog;
+    restoredProject.events = events; restoredProject.unplacedPlot = unplacedPlot;
+    ensureProjectShape(restoredProject);
     lastSnapshot = null;
     state = restoredProject;
     if (!state.activeConversationId) state.activeConversationId = state.conversations[0].id;
@@ -951,16 +1037,17 @@ function downloadBlob(filename, blob) {
 
 function exportBackup() {
   const bundle = {
-    manifest: { version: 1, projectName: state.projectName, activeOutlineId: state.activeOutlineId, activeConversationId: state.activeConversationId, exportedAt: new Date().toISOString(), format: 'zhijian-backup' },
+    manifest: { version: 1, projectName: state.projectName, activeOutlineId: state.activeOutlineId, activeConversationId: state.activeConversationId, exportedAt: new Date().toISOString(), format: 'chat-for-backup' },
     tree: state.settings, outline: state.outline, entities: [], conversations: state.conversations, sources: state.sources,
-    changeLog: state.changeLog
+    changeLog: state.changeLog, events: state.events || [], unplacedPlot: state.unplacedPlot || []
   };
   const files = {
     'manifest.json': JSON.stringify(bundle.manifest, null, 2), 'tree.json': JSON.stringify(bundle.tree, null, 2),
     'outline.json': JSON.stringify(bundle.outline, null, 2), 'entities.json': JSON.stringify(bundle.entities, null, 2),
     'conversations.jsonl': bundle.conversations.map((conversation) => JSON.stringify(conversation)).join('\n'),
     'sources/sources.json': JSON.stringify(bundle.sources, null, 2), 'change_log.json': JSON.stringify(bundle.changeLog, null, 2),
-    'README.md': `# ${state.projectName}\n\n这是枝间完整备份包。回导时请选择恢复为新项目，以保留 ID 与变更历史。\n`
+    'events.json': JSON.stringify(bundle.events, null, 2), 'unplaced_plot.json': JSON.stringify(bundle.unplacedPlot, null, 2),
+    'README.md': `# ${state.projectName}\n\n这是 chat for 完整备份包。回导时请选择恢复为新项目，以保留 ID 与变更历史。\n`
   };
   downloadBlob(`${state.projectName}-backup.zip`, zipStore(files));
   toast('备份已导出，可完整恢复为新项目');
@@ -1010,12 +1097,34 @@ function loadConnectionSettings() {
   renderModelConfigurations();
 }
 
+async function fetchAvailableModels() {
+  const status = $('#modelFetchStatus');
+  const baseUrl = $('#apiBase').value.trim().replace(/\/+$/, '');
+  const apiKey = $('#apiKey').value.trim();
+  if (!baseUrl || !apiKey) { status.textContent = '请先填写 API 地址和 API Key。'; return; }
+  const button = $('#fetchModels');
+  button.disabled = true;
+  status.textContent = '正在拉取模型列表…';
+  try {
+    const response = await fetch(`${baseUrl}/models`, { headers: { Authorization: `Bearer ${apiKey}` } });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error?.message || `请求失败（${response.status}）`);
+    const models = (data.data || []).map((item) => item.id).filter(Boolean);
+    $('#modelOptions').innerHTML = models.map((model) => `<option value="${escapeHTML(model)}"></option>`).join('');
+    status.textContent = models.length ? `已拉取 ${models.length} 个模型，可从模型名称中选择。` : '服务商没有返回可用模型。';
+  } catch (error) {
+    status.textContent = `拉取失败：${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function clearCurrentProject() {
   if (!state.projectId || !confirm(`清空项目“${state.projectName}”中的大纲、设定、来源和对话？此操作不可恢复，建议先导出备份。`)) return;
   lastSnapshot = null;
-  const conversation = { id: id('conversation'), title: '新的对话', messages: [] };
+  const conversation = { id: id('conversation'), projectId: state.projectId, inheritedSettingScope: 'project', title: '新的对话', messages: [] };
   state.conversations = [conversation]; state.activeConversationId = conversation.id;
-  state.outline = []; state.activeOutlineId = null; state.settings = []; state.sources = []; state.changeLog = []; state.lastInjectionIds = [];
+  state.outline = []; state.activeOutlineId = null; state.settings = []; state.events = []; state.unplacedPlot = []; state.sources = []; state.changeLog = []; state.lastInjectionIds = [];
   state.lastContext = { sceneType: 'mixed', characterIds: [], detectedAt: null };
   state.lastExtraction = { status: 'idle', candidateIds: [], error: null };
   persist(); render(); closeDrawers(); toast('当前项目已清空');
@@ -1077,11 +1186,6 @@ elements.fileInput.addEventListener('change', async () => {
   const file = elements.fileInput.files[0];
   if (!file) return;
   $('#importFileName').textContent = file.name;
-  if (file.name.toLowerCase().endsWith('.docx')) {
-    toast('DOCX 解析尚未接入，请先另存为 TXT/Markdown', 'error');
-    elements.fileInput.value = '';
-    return;
-  }
   importFileText = await file.text();
   elements.importText.value = importFileText;
 });
@@ -1091,12 +1195,11 @@ $('#dropZone').addEventListener('drop', async (event) => {
   event.preventDefault();
   const file = event.dataTransfer.files[0];
   if (!file) return;
-  if (file.name.toLowerCase().endsWith('.docx')) return toast('DOCX 浏览器解析尚未接入，可先另存为 TXT/Markdown 导入', 'error');
   importFileText = await file.text(); elements.importText.value = importFileText; $('#importFileName').textContent = file.name; elements.fileInput.value = '';
 });
 $('#runImport').addEventListener('click', runImportTask);
 $('#doneImport').addEventListener('click', () => { elements.importText.value = ''; importFileText = ''; $('#importFileName').textContent = ''; $('#importProgress').hidden = true; $('#runImport').hidden = false; $('#runImport').innerHTML = '开始整理 <span>→</span>'; closeModals(); });
-$('#treeShortcut').addEventListener('click', () => { if (!state.projectId) return toast('请先新建项目'); openDrawer('treeDrawer'); });
+$('#personalSettingsOpen').addEventListener('click', () => { if (!state.projectId) return toast('请先新建项目'); openDrawer('treeDrawer'); });
 $('#settingsShortcut').addEventListener('click', () => openDrawer('settingsDrawer'));
 $('#exportOpen').addEventListener('click', () => openDrawer('exportDrawer'));
 $('#restoreBackup').addEventListener('click', () => $('#backupInput').click());
@@ -1112,6 +1215,7 @@ $$('[data-close-modal]').forEach((button) => button.addEventListener('click', cl
 elements.overlay.addEventListener('click', () => { closeDrawers(); closeModals(); closeSidebar(); });
 $('#saveSettingNode').addEventListener('click', saveNode);
 $('#saveSettings').addEventListener('click', saveConnectionSettings);
+$('#fetchModels').addEventListener('click', fetchAvailableModels);
 $('#addModelConfig').addEventListener('click', () => { delete $('#modelConfigForm').dataset.editingId; fillModelForm(); });
 $('#cancelModelConfig').addEventListener('click', () => { $('#modelConfigForm').hidden = true; delete $('#modelConfigForm').dataset.editingId; });
 $('#modelPicker').addEventListener('click', () => {
@@ -1132,8 +1236,8 @@ $('#conversationTitle').addEventListener('click', () => renameConversation(state
 $('#clearProject').addEventListener('click', clearCurrentProject);
 $('#pendingFilter').addEventListener('click', () => {
   $('#treeFilter').dataset.state = '建议'; $('#treeFilter').textContent = '待确认⌄';
-  const targetStatuses = new Set(['suggested', 'draft', 'conflict']);
-  $$('#fullTree .tree-row').forEach((row) => { const node = state.settings.find((setting) => setting.id === row.dataset.node); row.hidden = !targetStatuses.has(node?.status); });
+  const isPending = (node) => ['conflict', 'ambiguous'].includes(node?.status) || (['suggested', 'draft', 'roleplay_line'].includes(node?.status) && node.impact === 'high');
+  $$('#fullTree .tree-row').forEach((row) => { const node = state.settings.find((setting) => setting.id === row.dataset.node); row.hidden = !isPending(node); });
 });
 $('#undoLatest').addEventListener('click', undoLatestChange);
 $('#treeSearch').addEventListener('input', renderFullTree);
@@ -1179,7 +1283,7 @@ $('#injectionDetails').addEventListener('click', openContextModal);
 $('#newChat').addEventListener('click', () => {
   if (!state.projectId) return openModal('projectModal');
   closeSidebar();
-  const conversation = { id: id('conversation'), title: '新的对话', messages: [] };
+  const conversation = { id: id('conversation'), projectId: state.projectId, inheritedSettingScope: 'project', title: '新的对话', messages: [] };
   state.conversations.unshift(conversation); state.activeConversationId = conversation.id; persist(); render(); elements.messageInput.focus();
 });
 $('#mobileMenu').addEventListener('click', toggleSidebar);

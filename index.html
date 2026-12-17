@@ -5,20 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#f7f7f5">
   <meta name="color-scheme" content="light">
-  <title>枝间 · 创作设定助手</title>
+  <title>chat for · 创作设定助手</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div class="app-shell">
     <aside class="sidebar" id="sidebar">
-      <div class="brand"><div class="brand-mark">枝</div><span>枝间</span><button class="icon-button sidebar-collapse" id="collapseSidebar" aria-label="收起侧栏">‹</button></div>
+      <div class="brand"><div class="brand-mark">C</div><span>chat for</span><button class="icon-button sidebar-collapse" id="collapseSidebar" aria-label="收起侧栏">‹</button></div>
       <button class="new-chat" id="newChat"><span>＋</span> 新对话 <kbd>Ctrl K</kbd></button>
       <div class="side-label">工作空间</div>
       <button class="project-select" id="projectSelect"><span class="project-dot"></span><span id="projectName">选择项目</span><span class="chevron">⌄</span></button>
       <div class="side-label recent-label">最近对话 <button class="icon-button tiny" aria-label="更多">···</button></div>
       <div class="conversation-list" id="conversationList"></div>
       <div class="sidebar-bottom">
-        <button class="side-link" id="treeShortcut"><span class="side-icon">⌘</span> 设定树 <span class="count" id="settingCount">0</span></button>
         <button class="side-link" id="settingsShortcut"><span class="side-icon">⚙</span> 设置</button>
         <div class="profile"><div class="avatar">○</div><div><strong>本地工作区</strong><small>未登录</small></div></div>
       </div>
@@ -27,7 +26,7 @@
     <main class="main-area">
       <header class="topbar">
         <button class="icon-button mobile-menu touch-target" id="mobileMenu" aria-label="打开菜单">☰</button><div class="breadcrumbs"><span id="crumbProject">未选择项目</span><span class="crumb-sep">/</span><span class="crumb-current" id="conversationTitle"></span></div>
-      <div class="top-actions"><button class="icon-button collapsed-settings touch-target" id="collapsedSettingsShortcut" aria-label="设置">⚙</button><span class="save-status"><i></i> 已保存</span><button class="top-button" id="exportOpen"><span>↥</span> 导出</button><button class="avatar small-avatar">○</button></div>
+      <div class="top-actions"><button class="icon-button collapsed-settings touch-target" id="collapsedSettingsShortcut" aria-label="设置">⚙</button><span class="save-status"><i></i> 已保存</span><button class="top-button personal-settings-button" id="personalSettingsOpen">个人设定</button><button class="top-button" id="exportOpen"><span>↥</span> 导出</button><button class="avatar small-avatar">○</button></div>
       </header>
 
       <section class="chat-view" id="chatView">
@@ -52,7 +51,7 @@
               <textarea id="messageInput" rows="1" placeholder="写下你的想法…" aria-label="消息内容"></textarea>
               <div class="composer-tools"><div class="left-tools"><button type="button" class="tool-button" id="importOpen"><span>↥</span> 导入文本</button><button type="button" class="tool-button model-picker" id="modelPicker" aria-haspopup="listbox" aria-expanded="false"><span class="model-dot"></span><span id="currentModelLabel">未配置模型</span><span class="chevron">⌄</span></button><span class="tool-divider"></span><button type="button" class="tool-icon" id="contextButton" title="当前上下文">◉</button></div><button type="submit" class="send-button" id="sendButton" aria-label="发送">↑</button></div>
             </form>
-            <p class="composer-note">枝间会辅助整理新设定，但只有你确认后才会写入正典。</p>
+            <p class="composer-note">chat for 会辅助整理新设定，但只有你确认后才会写入正典。</p>
           </div>
         </div>
       </section>
@@ -62,7 +61,7 @@
 
   <div class="overlay" id="overlay" hidden></div>
   <section class="drawer" id="treeDrawer" aria-hidden="true">
-    <div class="drawer-header"><div><span class="panel-kicker">KNOWLEDGE</span><h2>设定与大纲</h2></div><button class="icon-button touch-target" data-close-drawer>×</button></div>
+    <div class="drawer-header"><div><span class="panel-kicker">PERSONAL SETTINGS</span><h2>个人设定</h2><p class="field-hint">仅属于当前项目，同项目对话会自动检索。</p></div><button class="icon-button touch-target" data-close-drawer aria-label="关闭个人设定">×</button></div>
     <div class="knowledge-tabs"><button class="knowledge-tab active" data-knowledge-tab="settings">设定树</button><button class="knowledge-tab" data-knowledge-tab="outline">大纲</button></div>
     <div class="knowledge-pane active" id="settingsPane"><div class="pending-bar"><button id="pendingFilter">待确认 <b id="pendingCount">0</b></button><span class="conflict-count" id="conflictCount"></span><button class="text-button" id="undoLatest">撤销最近变更</button></div><div class="drawer-toolbar"><div class="search-box"><span>⌕</span><input id="treeSearch" placeholder="搜索设定…"></div><button class="filter-button" id="treeFilter">全部状态⌄</button></div><div class="drawer-tree" id="fullTree"></div><button class="secondary-add" id="addSetting">＋ 添加设定</button></div>
     <div class="knowledge-pane" id="outlinePane"><p class="drawer-intro">选择当前写作章节。新设定会自动关联到对应章节，视角由系统在后台识别。</p><div class="outline-list" id="outlineList"></div><button class="secondary-add" id="addOutline">＋ 添加章节</button></div>
@@ -78,9 +77,9 @@
   </section>
   <section class="drawer settings-drawer" id="settingsDrawer" aria-hidden="true">
     <div class="drawer-header"><div><span class="panel-kicker">PREFERENCES</span><h2>设置</h2></div><button class="icon-button touch-target" data-close-drawer>×</button></div>
-    <div class="settings-group model-config-group"><h3>模型配置</h3><div id="configuredModels"></div><button type="button" class="text-button" id="addModelConfig">＋ 添加模型配置</button><div id="modelConfigForm" hidden><label class="field-label" for="modelDisplayName">配置名称</label><input id="modelDisplayName" placeholder="例如：日常创作模型"><label class="field-label" for="provider">服务商</label><select id="provider"><option value="none">未配置模型</option><option value="openai">OpenAI 兼容 API</option></select><label class="field-label" for="apiBase">API 地址</label><input id="apiBase" placeholder="https://api.openai.com/v1"><label class="field-label" for="modelName">模型名称</label><input id="modelName" placeholder="模型名称"><label class="field-label" for="apiKey">API Key</label><input id="apiKey" type="password" placeholder="仅保存在此浏览器"><p class="field-hint">模型配置仅保存在本机浏览器中，不会随项目导出包一并导出。</p><button class="primary-button" id="saveSettings">保存模型配置</button><button type="button" class="text-button" id="cancelModelConfig">取消</button></div></div>
+    <div class="settings-group model-config-group"><h3>模型配置</h3><div id="configuredModels"></div><button type="button" class="text-button" id="addModelConfig">＋ 添加模型配置</button><div id="modelConfigForm" hidden><label class="field-label" for="modelDisplayName">配置名称</label><input id="modelDisplayName" placeholder="例如：日常创作模型"><label class="field-label" for="provider">服务商</label><select id="provider"><option value="none">未配置模型</option><option value="openai">OpenAI 兼容 API</option></select><label class="field-label" for="apiBase">API 地址</label><input id="apiBase" placeholder="https://api.openai.com/v1"><label class="field-label" for="modelName">模型名称</label><div class="model-name-row"><input id="modelName" list="modelOptions" placeholder="模型名称"><button type="button" class="text-button" id="fetchModels">拉取模型</button></div><datalist id="modelOptions"></datalist><p class="field-hint" id="modelFetchStatus">填写 API 地址和 Key 后，可拉取服务商提供的模型列表。</p><label class="field-label" for="apiKey">API Key</label><input id="apiKey" type="password" placeholder="仅保存在此浏览器"><p class="field-hint">模型配置仅保存在本机浏览器中，不会随项目导出包一并导出。</p><button class="primary-button" id="saveSettings">保存模型配置</button><button type="button" class="text-button" id="cancelModelConfig">取消</button></div></div>
     <details class="settings-group settings-fold"><summary>调试</summary><p class="field-hint">后台自动识别当前写作上下文，以下信息只用于排查。</p><div class="debug-card" id="debugSummary"></div><button class="text-button" id="debugDetails">查看本轮检索与抽取</button><button class="text-button" id="retryExtraction" hidden>重试失败任务</button></details>
-    <details class="settings-group settings-fold"><summary>导入规则</summary><p class="field-hint">系统会自动识别人物、地点、事件和世界观规则，并关联到当前大纲节点。新内容默认作为建议或草稿保存，确认后才会成为正典。</p><p class="field-hint">视角由后台根据写作上下文判断，无需手动设置。</p></details>
+    <details class="settings-group settings-fold"><summary>导入规则</summary><p class="field-hint">导入原文有直接证据的设定会进入正典，AI 推断作为建议；剧情会归入大纲并关联人物经历。冲突、歧义和高影响补充才进入待确认。</p><p class="field-hint">视角由后台根据写作上下文判断，无需手动设置。</p></details>
     <div class="settings-group"><h3>数据管理</h3><button class="danger-button" id="clearProject">清空当前项目</button></div>
   </section>
   <section class="modal" id="outlineModal" aria-hidden="true"><div class="modal-head"><div><span class="panel-kicker">OUTLINE</span><h2 id="outlineModalTitle">添加章节</h2></div><button class="icon-button touch-target" data-close-modal>×</button></div><label class="field-label" for="outlineTitleInput">章节名称</label><input class="outline-title-input" id="outlineTitleInput" placeholder="输入章节名称"><div class="modal-footer"><span></span><button class="primary-button" id="saveOutline">保存章节</button></div></section>
