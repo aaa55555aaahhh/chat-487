@@ -1025,13 +1025,32 @@ async function runImportTask() {
     const element = $(selector);
     if (element) element.hidden = hidden;
   };
+  const diagnostics = [];
+  const showDiagnostics = () => {
+    const panel = $('#importDiagnostics');
+    const list = $('#importDiagnosticList');
+    if (!panel || !list) return;
+    list.innerHTML = diagnostics.map((item) => `<div class="import-diagnostic-item ${item.ok ? 'ok' : 'failed'}"><span>${item.ok ? '✓' : '!'}</span><strong>${escapeHTML(item.stage)}</strong><p>${escapeHTML(item.detail)}</p></div>`).join('');
+    panel.hidden = diagnostics.length === 0;
+  };
+  const recordDiagnostic = (stage, detail, ok = false) => {
+    const previous = diagnostics.findIndex((item) => item.stage === stage);
+    const item = { stage, detail: String(detail || '未提供详细信息'), ok };
+    if (previous >= 0) diagnostics[previous] = item;
+    else diagnostics.push(item);
+    showDiagnostics();
+  };
   setHidden('#importProgress', false);
   setText('#importProgressTitle', '正在整理');
   setText('#importResult', '');
   setHidden('#runImport', true);
   setHidden('#doneImport', true);
+  setHidden('#importDiagnostics', true);
+  recordDiagnostic('准备', '已读取导入文本，等待分块。', true);
   try {
     const result = await importAndSort(text, sourceName, async (stage, percent) => {
+      const stageMap = { '语义分块': '分块', '核对原文证据与关系': '证据校验', '保存归位结果': '写入项目', '完成': '完成' };
+      recordDiagnostic(stageMap[stage] || stage, `${stage}（${percent}%）`, true);
       setText('#importProgressTitle', stage);
       setText('#importProgressPercent', `${percent}%`);
       const progressBar = $('#importProgressBar');
@@ -1041,10 +1060,15 @@ async function runImportTask() {
     setText('#importProgressTitle', '整理完成');
     setText('#importResult', `已归位 ${result.importedCount + result.plotCount} 条（设定 ${result.importedCount}、剧情 ${result.plotCount}），需确认 ${result.pendingCount} 条。`);
     setHidden('#doneImport', false);
+    recordDiagnostic('结果', `设定 ${result.importedCount} 条，剧情 ${result.plotCount} 条，待确认 ${result.pendingCount} 条。`, true);
     toast(`已归入 ${result.outlineTitle}，新增 ${result.importedCount} 条`);
   } catch (error) {
+    const message = error?.message || String(error);
+    const current = diagnostics.at(-1);
+    if (current && current.ok && current.stage !== '完成') current.ok = false;
+    recordDiagnostic('失败原因', message, false);
     setText('#importProgressTitle', '整理失败');
-    setText('#importResult', error.message);
+    setText('#importResult', `整理失败：${message}`);
     setHidden('#runImport', false);
     setText('#runImport', '重试整理');
   }
