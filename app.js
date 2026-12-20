@@ -207,7 +207,8 @@ function parentNode(node) { return node.parentId ? state.settings.find((setting)
 function childrenOf(parentId) { return state.settings.filter((setting) => setting.parentId === parentId); }
 function roots() { return state.settings.filter((setting) => !setting.parentId); }
 function statusLabel(status) { return ({ confirmed: '正典', suggested: '建议', draft: '草稿', roleplay_line: '角色台词', inferred: '推断', conflict: '可能矛盾', ambiguous: '待消歧', rejected: '已拒绝' })[status] || status; }
-function activeOutline() { return state.outline?.find((node) => node.id === state.activeOutlineId) || state.outline?.[0]; }
+function activeOutlineId() { return activeConversation().activeOutlineId || state.activeOutlineId || null; }
+function activeOutline() { return state.outline?.find((node) => node.id === activeOutlineId()) || state.outline?.[0]; }
 
 function render() {
   const hasProject = Boolean(state.projectId);
@@ -420,18 +421,20 @@ function renderInjectionIndicator() {
 
 function renderOutline() {
   const list = $('#outlineList');
+  const selectedOutlineId = activeOutlineId();
   const draw = (node, depth = 0) => {
     const linkedSettings = state.settings.filter((setting) => setting.outlineIds?.includes(node.id));
     const linkedEvents = (state.events || []).filter((event) => event.outlineIds?.includes(node.id));
     const linked = linkedSettings.length + linkedEvents.length;
     const linkedNodes = linkedSettings;
-    const linkedList = node.id === state.activeOutlineId && linked ? `<div class="outline-linked-list">${linkedNodes.map((setting) => `<button data-node="${escapeHTML(setting.id)}"><span class="tree-status-label ${escapeHTML(setting.status)}">${statusLabel(setting.status)}</span>${escapeHTML(setting.title)}</button>`).join('')}${linkedEvents.map((event) => `<div class="outline-event"><span>剧情</span><strong>${escapeHTML(event.title)}</strong><small>${escapeHTML(event.content)}</small></div>`).join('')}</div>` : '';
-    return `<div class="outline-row-wrap"><button class="outline-row ${node.id === state.activeOutlineId ? 'active' : ''}" data-outline="${escapeHTML(node.id)}" style="--depth:${depth}"><span class="outline-marker">${node.type === 'chapter' ? '§' : '·'}</span><span class="outline-title">${escapeHTML(node.title)}</span><span class="outline-linked">${linked} 条设定</span></button><button class="outline-rename" type="button" data-rename-outline="${escapeHTML(node.id)}" aria-label="重命名章节">✎</button></div>${linkedList}${(node.children || []).map((child) => draw(child, depth + 1)).join('')}`;
+    const linkedList = node.id === selectedOutlineId && linked ? `<div class="outline-linked-list">${linkedNodes.map((setting) => `<button data-node="${escapeHTML(setting.id)}"><span class="tree-status-label ${escapeHTML(setting.status)}">${statusLabel(setting.status)}</span>${escapeHTML(setting.title)}</button>`).join('')}${linkedEvents.map((event) => `<div class="outline-event"><span>剧情</span><strong>${escapeHTML(event.title)}</strong><small>${escapeHTML(event.content)}</small></div>`).join('')}</div>` : '';
+    return `<div class="outline-row-wrap"><button class="outline-row ${node.id === selectedOutlineId ? 'active' : ''}" data-outline="${escapeHTML(node.id)}" style="--depth:${depth}"><span class="outline-marker">${node.type === 'chapter' ? '§' : '·'}</span><span class="outline-title">${escapeHTML(node.title)}</span><span class="outline-linked">${linked} 条设定</span></button><button class="outline-rename" type="button" data-rename-outline="${escapeHTML(node.id)}" aria-label="重命名章节">✎</button></div>${linkedList}${(node.children || []).map((child) => draw(child, depth + 1)).join('')}`;
   };
   const events = (state.events || []).filter((event) => !event.outlineIds?.length);
   const unplaced = events.length ? `<div class="unplaced-plot"><strong>未归位剧情 ${events.length} 条</strong>${events.map((event) => `<p>${escapeHTML(event.content)}</p>`).join('')}</div>` : '';
   list.innerHTML = (state.outline || []).map((node) => draw(node)).join('') + unplaced || '<p class="field-hint">还没有大纲节点。导入大纲文本后会自动整理到这里。</p>';
   $$('#outlineList [data-outline]').forEach((button) => button.addEventListener('click', () => {
+    activeConversation().activeOutlineId = button.dataset.outline;
     state.activeOutlineId = button.dataset.outline;
     persist(); render();
   }));
@@ -603,7 +606,7 @@ function saveOutlineNode() {
     snapshot(); const before = structuredClone(node); node.title = title; logChange('outline_update', node.id, before, node);
   } else {
     const node = { id: id('outline'), title, type: 'chapter', summary: '', children: [] };
-    state.outline.push(node); state.activeOutlineId = node.id;
+    state.outline.push(node); activeConversation().activeOutlineId = node.id; state.activeOutlineId = node.id;
     logChange('outline_create', node.id, null, node);
   }
   persist(); render(); closeModals();
@@ -899,7 +902,7 @@ async function importAndSort(rawText, sourceName = '粘贴导入', onProgress = 
         state.outline.push(outline);
         logChange('outline_create', outline.id, null, outline);
       }
-      if (outline && !state.activeOutlineId) state.activeOutlineId = outline.id;
+      if (outline && !activeConversation().activeOutlineId) { activeConversation().activeOutlineId = outline.id; state.activeOutlineId = outline.id; }
       return outline;
     };
 
